@@ -1,281 +1,223 @@
-# PrivateAnalytics API
+# InsightAI
 
-> **100 % local · zero data egress · self-hosted**
-> FastAPI + Pandas + LM Studio (Qwen) REST API for privacy-first data analytics.
+Privacy-first analytics workspace with a FastAPI backend, React frontend, local sandboxed code execution, notebook generation, and pluggable LLM providers (LM Studio + Gemini fallback).
 
----
+## What This Repo Contains
 
-## Overview
+- Backend API for upload, session lifecycle, analysis, dashboard, notebook, chat, and settings.
+- Frontend app for upload, dashboard cards/charts, notebook view, and chat assistant.
+- SQLite-backed persistence for sessions, generated insights, chat history, and notebook cells.
+- Prompt and chart utilities used by the orchestration pipeline.
 
-PrivateAnalytics API lets you analyse CSV/JSON datasets and generate natural-language insights, anomaly reports, and structured business reports — all without sending a single byte to a cloud provider.
+## Current Architecture (from code + Graphify)
 
-| Layer | Technology |
-|---|---|
-| API framework | FastAPI (async, OpenAPI docs built-in) |
-| Statistical preprocessing | Pandas + NumPy |
-| Local LLM | LM Studio · Qwen 2.5-7B-Instruct (or any OpenAI-compatible model) |
-| Vision / chart analysis | Qwen 2.5-VL or LLaVA (multimodal) |
-| Runtime | Python 3.11+ |
+Graphify highlights these core abstractions in this codebase:
 
----
+- `AnalysisOrchestrator`
+- `LMStudioClient`
+- `LLMProvider` / provider registry
+- `ClassificationResult`
+- chart generation helpers (`generate_chart`, `generate_report`)
 
-## Architecture
+The request flow is:
 
-```
-┌─────────────────────────────────────────────────────────┐
-│                    REST Client / Browser                │
-└────────────────────────┬────────────────────────────────┘
-                         │ HTTP
-┌────────────────────────▼────────────────────────────────┐
-│                    FastAPI (port 8000)                  │
-│                                                         │
-│  /api/v1/analytics   →  Pandas statistical summary      │
-│  /api/v1/insights    →  LLM-generated insights          │
-│  /api/v1/anomalies   →  Z-score / IQR + LLM narrative   │
-│  /api/v1/reports     →  Full structured report          │
-│  /api/v1/vision      →  Chart / image analysis          │
-└──────────┬──────────────────────────┬───────────────────┘
-           │ Pandas/NumPy             │ HTTP (OpenAI API)
-┌──────────▼──────────┐   ┌───────────▼───────────────────┐
-│  Dataset Processing │   │  LM Studio (port 1234)        │
-│  CSV / JSON → DF    │   │  Qwen 2.5-7B / Qwen 2.5-VL   │
-└─────────────────────┘   └───────────────────────────────┘
-         Everything stays on YOUR machine
-```
+1. Upload dataset (`/api/upload` or `/api/upload/multi`)
+2. Start session analysis stream (`/api/sessions/{session_id}/analyze`)
+3. View generated dashboard (`/api/dashboard/{session_id}`)
+4. View notebook cells (`/api/notebook/{session_id}`)
+5. Continue with conversational analysis (`/api/chat/{session_id}`)
 
----
+## Tech Stack
+
+- Backend: FastAPI, SQLAlchemy, Pydantic v2
+- Data: pandas, numpy, scipy, scikit-learn, statsmodels
+- LLM: LM Studio (local), Gemini (optional cloud fallback)
+- Frontend: React + Vite + Tailwind + Plotly
+- Storage: SQLite (`insight.db`) + CSV files in `data/`
 
 ## Quick Start
 
-### 1. Prerequisites
-
-- Python 3.11+
-- [LM Studio](https://lmstudio.ai/) installed and running
-- Qwen 2.5-7B-Instruct loaded in LM Studio (for text)
-- Qwen 2.5-VL (optional, for vision endpoint)
-
-### 2. Start LM Studio
-
-1. Open LM Studio → **Local Server** tab
-2. Load **Qwen2.5-7B-Instruct** (or any GGUF model)
-3. Click **Start Server** → confirm it listens on `http://localhost:1234`
-
-### 3. Install & run the API
+### 1. Backend setup
 
 ```bash
-# Clone / enter project
-cd analytics-api
-
-# Create virtual environment
 python -m venv .venv
-source .venv/bin/activate        # Windows: .venv\Scripts\activate
+# Windows
+.venv\Scripts\activate
+# macOS/Linux
+# source .venv/bin/activate
 
-# Install dependencies
 pip install -r requirements.txt
-
-# Configure (copy and edit as needed)
-cp .env.example .env
-
-# Start the server
-uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
+copy .env.example .env
+python -m uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
 ```
 
-Open **http://localhost:8000/docs** for the interactive Swagger UI.
+Backend docs: http://localhost:8000/docs
 
----
-
-## Configuration (`.env`)
-
-| Variable | Default | Description |
-|---|---|---|
-| `LM_STUDIO_BASE_URL` | `http://localhost:1234/v1` | LM Studio server URL |
-| `LM_STUDIO_MODEL` | `qwen2.5-7b-instruct` | Model identifier (match LM Studio's ID) |
-| `LM_STUDIO_TIMEOUT` | `120` | Seconds to wait for LLM response |
-| `LM_STUDIO_MAX_TOKENS` | `2048` | Max tokens per LLM response |
-| `LM_STUDIO_TEMPERATURE` | `0.3` | Sampling temperature (0 = deterministic) |
-| `ALLOWED_ORIGINS` | `["*"]` | CORS origins |
-| `MAX_UPLOAD_SIZE_MB` | `50` | Max file upload size |
-| `ANOMALY_Z_THRESHOLD` | `3.0` | Z-score cutoff for anomaly detection |
-| `ANOMALY_IQR_MULTIPLIER` | `1.5` | IQR fence multiplier |
-
----
-
-## API Reference
-
-### `POST /api/v1/analytics/upload`
-Upload a CSV or JSON file. Returns full statistical preprocessing.
-
-**Form fields**
-- `file` – CSV or JSON dataset
-
-**Response** – row/column counts, per-column stats (mean, std, quartiles, missing %), correlation matrix, duplicate count.
+### 2. Frontend setup
 
 ```bash
-curl -X POST http://localhost:8000/api/v1/analytics/upload \
-  -F "file=@sales_data.csv"
+cd frontend
+npm install
+npm run dev -- --host 0.0.0.0 --port 5173
 ```
 
----
+Frontend app: http://localhost:5173
 
-### `POST /api/v1/insights/generate`
-Upload data → LLM-generated insights, key findings, and recommendations.
+## Environment Configuration
 
-**Form fields**
-- `file` – CSV or JSON
-- `question` *(optional)* – natural-language question, e.g. `"Which region is underperforming?"`
-- `focus_columns` *(optional)* – comma-separated column names
+Main variables from `.env`:
 
-```bash
-curl -X POST http://localhost:8000/api/v1/insights/generate \
-  -F "file=@sales_data.csv" \
-  -F "question=Which product category drives the most revenue?"
-```
+- `LM_STUDIO_BASE_URL` (default `http://localhost:1234/v1`)
+- `LM_STUDIO_MODEL`
+- `LM_STUDIO_TIMEOUT`
+- `LM_STUDIO_MAX_TOKENS`
+- `LM_STUDIO_TEMPERATURE`
+- `GEMINI_API_KEY` (optional)
+- `GEMINI_MODEL`
+- `GEMINI_MAX_TOKENS`
+- `GEMINI_TEMPERATURE`
+- `DATABASE_URL` (default `sqlite:///./insight.db`)
+- `ALLOWED_ORIGINS`
+- `MAX_UPLOAD_SIZE_MB`
+- `ANOMALY_Z_THRESHOLD`
+- `ANOMALY_IQR_MULTIPLIER`
+- `SANDBOX_TIMEOUT_SECONDS`
 
-**Response**
-```json
-{
-  "insight": "Revenue is heavily concentrated in the Electronics category...",
-  "key_findings": ["Electronics accounts for 62% of total revenue", "..."],
-  "recommendations": ["Expand the Electronics product line", "..."]
-}
-```
+## API Endpoints (Current)
 
----
+All routes are currently mounted under `/api`.
 
-### `POST /api/v1/anomalies/detect`
-Detect outliers in numeric columns + plain-English LLM explanation.
+### Health
 
-**Form fields**
-- `file` – CSV or JSON
-- `method` – `zscore` | `iqr` | `both` (default: `both`)
-- `columns` *(optional)* – comma-separated column filter
+- `GET /health`
 
-```bash
-curl -X POST http://localhost:8000/api/v1/anomalies/detect \
-  -F "file=@sensor_readings.csv" \
-  -F "method=both"
-```
+### Upload
 
-**Response**
-```json
-{
-  "total_anomalies": 7,
-  "anomalies_by_column": { "temperature": 4, "pressure": 3 },
-  "anomaly_records": [
-    { "row_index": 142, "column": "temperature", "value": 987.3,
-      "method": "zscore", "score": 5.21 }
-  ],
-  "llm_summary": "Seven anomalies were found across two sensor columns..."
-}
-```
+- `POST /api/upload`
+  - Supports `file` and backward-compatible `files` form field.
+- `POST /api/upload/multi`
+  - Multi-file merge (`merge_strategy=concat|join`).
 
----
+### Sessions
 
-### `POST /api/v1/reports/generate`
-Generate a full structured analytical report (executive summary + sections).
+- `POST /api/sessions`
+- `GET /api/sessions`
+- `GET /api/sessions/{session_id}`
+- `PUT /api/sessions/{session_id}`
+- `DELETE /api/sessions/{session_id}`
+- `POST /api/sessions/{session_id}/analyze`
+  - Returns SSE progress stream.
 
-**Form fields**
-- `file` – CSV or JSON
-- `format` – `markdown` | `json` | `text` (default: `markdown`)
-- `title` *(optional)* – report title
+### Chat
 
-```bash
-curl -X POST http://localhost:8000/api/v1/reports/generate \
-  -F "file=@quarterly_data.csv" \
-  -F "format=markdown" \
-  -F "title=Q3 Sales Report"
-```
+- `POST /api/chat/{session_id}`
+- `POST /api/chat/{session_id}/cancel`
 
----
+### Dashboard
 
-### `POST /api/v1/vision/analyze`
-Analyse a chart or dashboard screenshot using the local vision LLM.
+- `GET /api/dashboard/{session_id}`
+- `DELETE /api/insights/{insight_id}`
+- `GET /api/dashboard/{session_id}/layout`
+- `POST /api/dashboard/{session_id}/layout`
 
-**Form fields**
-- `file` – PNG / JPEG / WebP / GIF image
-- `question` *(optional)* – e.g. `"What is the dominant trend?"`
+### Notebook
 
-> Requires a **multimodal model** loaded in LM Studio (e.g. Qwen2.5-VL-7B-Instruct).
+- `GET /api/notebook/{session_id}`
 
-```bash
-curl -X POST http://localhost:8000/api/v1/vision/analyze \
-  -F "file=@revenue_chart.png" \
-  -F "question=What trend does this chart show?"
-```
+### Runtime Settings
 
-**Response**
-```json
-{
-  "chart_type": "line chart",
-  "key_observations": ["Revenue grew 34% YoY in Q3", "Seasonal dip in January"],
-  "data_story": "The chart shows a consistent upward revenue trajectory...",
-  "analysis": "This is a line chart with time on the X-axis..."
-}
-```
+- `GET /api/settings`
+- `POST /api/settings/update`
+- `POST /api/settings/validate`
 
----
+## Project Structure (Latest)
 
-## Running Tests
-
-```bash
-pytest tests/ -v
-```
-
-All 26 tests run offline — no LM Studio connection required for the test suite.
-
----
-
-## Project Structure
-
-```
+```text
 analytics-api/
 ├── app/
-│   ├── main.py              # FastAPI app & router registration
-│   ├── config.py            # Settings (pydantic-settings, .env support)
+│   ├── config.py
+│   ├── database.py
+│   ├── main.py
+│   ├── engine/
+│   │   ├── analyzer.py
+│   │   ├── chat_agent.py
+│   │   ├── classifier.py
+│   │   ├── orchestrator.py
+│   │   ├── preprocessor.py
+│   │   └── sandbox.py
 │   ├── models/
-│   │   └── schemas.py       # Pydantic request/response models
+│   │   ├── dashboard_layout.py
+│   │   ├── insight.py
+│   │   ├── message.py
+│   │   ├── notebook.py
+│   │   ├── pipeline.py
+│   │   └── session.py
+│   ├── providers/
+│   │   ├── base.py
+│   │   ├── connection_manager.py
+│   │   ├── gemini.py
+│   │   ├── lm_studio.py
+│   │   └── registry.py
 │   ├── routers/
-│   │   ├── analytics.py     # Statistical preprocessing endpoint
-│   │   ├── insights.py      # LLM insight generation
-│   │   ├── anomalies.py     # Anomaly detection + LLM explanation
-│   │   ├── reports.py       # Full report generation
-│   │   └── vision.py        # Chart/image analysis (multimodal)
-│   ├── services/
-│   │   ├── lm_studio.py     # Async LM Studio client (text + vision)
-│   │   ├── preprocessing.py # Pandas data loading & statistics
-│   │   └── anomaly.py       # Z-score & IQR anomaly detection
+│   │   ├── chat.py
+│   │   ├── dashboard.py
+│   │   ├── notebook.py
+│   │   ├── sessions.py
+│   │   ├── settings.py
+│   │   └── upload.py
+│   ├── schemas/
+│   │   ├── chat.py
+│   │   ├── dashboard.py
+│   │   ├── notebook.py
+│   │   ├── session.py
+│   │   └── upload.py
 │   └── utils/
-│       ├── helpers.py       # File parsing, MIME detection, validators
-│       └── prompts.py       # All LLM system prompts (centralized)
+│       ├── chart_builder.py
+│       └── prompts.py
+├── frontend/
+│   ├── src/
+│   │   ├── App.jsx
+│   │   ├── index.css
+│   │   ├── lib/api.js
+│   │   └── components/
+│   │       ├── AIBlob.jsx
+│   │       ├── ChatBlob.jsx
+│   │       ├── ChatPanel.jsx
+│   │       ├── DashboardView.jsx
+│   │       ├── HistoryPanel.jsx
+│   │       ├── Layout.jsx
+│   │       ├── NotebookView.jsx
+│   │       ├── PlotWrapper.jsx
+│   │       ├── SettingsView.jsx
+│   │       ├── Sidebar.jsx
+│   │       ├── StatusBar.jsx
+│   │       └── UploadView.jsx
+│   └── package.json
+├── data/
 ├── tests/
-│   └── test_api.py          # 26 pytest tests (offline)
 ├── .env.example
-├── requirements.txt
-└── README.md
+├── README.md
+└── requirements.txt
 ```
 
----
+## Tests
 
-## Privacy & Security Notes
+Backend tests:
 
-- **No external network calls** – the API only talks to your local LM Studio process.
-- **No data persistence** – uploaded files are processed in-memory and discarded.
-- **CORS** – defaults to `*` for development; lock down `ALLOWED_ORIGINS` in production.
-- **Authentication** – not included by default; add FastAPI's `Security` / OAuth2 / API-key middleware for production deployments.
-
----
-
-## Extending the API
-
-### Add a new endpoint
-1. Create `app/routers/my_feature.py`
-2. Register in `app/main.py`: `app.include_router(my_feature.router, prefix="/api/v1/my-feature")`
-
-### Swap the LLM
-Edit `LM_STUDIO_MODEL` in `.env` — any model served by LM Studio (or any OpenAI-compatible server) works without code changes.
-
-### Production deployment
 ```bash
-uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers 4
+pytest tests -v
 ```
-Add a reverse proxy (nginx / Caddy) and TLS for external access.
+
+Frontend quality checks:
+
+```bash
+cd frontend
+npm run lint
+npm run build
+```
+
+## Notes
+
+- `_archive/` is intentionally ignored and not part of active runtime code.
+- Generated runtime files like `.env`, `insight.db`, session artifacts, and build outputs are ignored via `.gitignore`.
+- For graph-based architecture inspection, use Graphify outputs under `graphify-out/` locally when available.
